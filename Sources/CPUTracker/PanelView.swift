@@ -285,16 +285,24 @@ private struct WindowKeyObserver: NSViewRepresentable {
             }
         }
 
+        /// This view backs the whole panel, so its size is the panel's real size. Whenever it
+        /// changes (rows added/removed, project expanded/collapsed), fit the window to it.
+        override func setFrameSize(_ newSize: NSSize) {
+            let changed = newSize != frame.size
+            super.setFrameSize(newSize)
+            if changed { DispatchQueue.main.async { [weak self] in self?.fitWindowToContent() } }
+        }
+
         /// MenuBarExtra windows grow but don't shrink when their content gets shorter, which
-        /// leaves an empty strip above the header. Resize to the content, keeping the top edge
-        /// pinned under the menu bar.
+        /// leaves an empty strip above the header. Resize the window to the panel's height,
+        /// keeping the top edge pinned under the menu bar.
         func fitWindowToContent() {
-            guard let window, let content = window.contentView else { return }
-            let height = content.fittingSize.height
-            guard height > 0, abs(window.frame.height - height) > 0.5 else { return }
+            guard let window, let content = window.contentView, bounds.height > 0 else { return }
+            let extra = content.frame.height - bounds.height
+            guard abs(extra) > 0.5 else { return }
             var frame = window.frame
-            frame.origin.y = frame.maxY - height
-            frame.size.height = height
+            frame.origin.y += extra
+            frame.size.height -= extra
             window.setFrame(frame, display: true)
         }
 
