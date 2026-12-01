@@ -1,0 +1,9 @@
+.klotboard/
+# Klotboard (local only)
+.claude/settings.local.json
+.claude/commands/listen.md
+.claude/commands/check-board.md
+
+# Build output
+.build/
+build/

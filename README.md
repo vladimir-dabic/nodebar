@@ -1,0 +1,33 @@
+# cpu-tracker
+
+A macOS menu bar app that shows the Node.js processes you run while developing: which project they belong to, CPU, memory, PID and listening port. You can stop them from the menu bar.
+
+- **Menu bar:** the number of active projects and their total CPU (`⬢ 3 · 42%`). With no dev processes, only an outline icon shows.
+- **Panel:** one row per project, sorted by CPU (the order stays put while the panel is open). Expand a project to see its processes as a tree.
+- **Kill:** stopping one process sends SIGTERM right away. Stopping a whole project needs a second click (`Confirm?`), and children are stopped before parents. A process still running 3 s later gets a **Force kill** button (SIGKILL).
+- **Filter:** a `node` process counts as a dev process when its script or working folder is inside a watched folder (default `~/dev`). Its project is the nearest folder with a `package.json`.
+- **Light on CPU:** everything is read with in-process libproc calls, with no `ps` or `lsof`. CPU is sampled every 2 s while the panel is open and every 5 s while it's closed; ports are read every 10 s or when a new process appears.
+
+Requires macOS 13+. Built with Swift 5.7 / Xcode 14.2 or newer.
+
+## Build and run
+
+```sh
+./scripts/build-app.sh          # builds "build/CPU Tracker.app"
+open "build/CPU Tracker.app"
+```
+
+Copy the app to `/Applications` if you want to turn on **Launch at login** in Settings.
+
+## Development
+
+```sh
+swift test                              # unit tests (paths, command names, grouping)
+swift run cpu-tracker-scan [folder…]    # print what the app would show, plus scan time
+```
+
+Layout:
+
+- `Sources/ProcessCore`: scanning (libproc), grouping, command formatting, kill
+- `Sources/CPUTracker`: SwiftUI app (MenuBarExtra panel, settings window)
+- `Sources/CLibProc`: C shim that exposes `<libproc.h>` to Swift
