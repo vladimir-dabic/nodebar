@@ -13,11 +13,11 @@ Requires macOS 13+. Built with Swift 5.7 / Xcode 14.2 or newer.
 ## Build and run
 
 ```sh
-./scripts/build-app.sh          # builds "build/CPU Tracker.app"
-open "build/CPU Tracker.app"
+./scripts/install.sh            # build, replace /Applications/CPU Tracker.app, restart it
 ```
 
-Copy the app to `/Applications` if you want to turn on **Launch at login** in Settings.
+After that, start it from Spotlight ("CPU Tracker") and turn on **Launch at login** in Settings.
+`./scripts/build-app.sh` only builds `build/CPU Tracker.app` without installing it.
 
 ## Development
 
