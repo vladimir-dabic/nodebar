@@ -52,7 +52,7 @@ final class TrackerModel: ObservableObject {
     }
 
     let settings: AppSettings
-    private let queue = DispatchQueue(label: "cpu-tracker.scanner", qos: .utility)
+    private let queue = DispatchQueue(label: "nodebar.scanner", qos: .utility)
     private let scanner: ProcessScanner
     private var timer: DispatchSourceTimer?
     @Published private var lastResult: [ProjectGroup] = []

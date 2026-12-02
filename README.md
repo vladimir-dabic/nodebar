@@ -1,35 +1,54 @@
-# cpu-tracker
+# Nodebar
 
-A macOS menu bar app that shows the Node.js processes you run while developing: which project they belong to, CPU, memory, PID and listening port. You can stop them from the menu bar.
+A tiny macOS menu bar app that shows the Node.js processes you started while developing (dev servers, watchers, MCP servers) and lets you stop them in one click.
 
-- **Menu bar:** the number of dev processes and their total CPU (`10 · 42%`) next to a gauge whose needle follows that CPU. The count turns orange when some processes are orphans. With no dev processes, only a dimmed gauge shows.
-- **Views:** **Projects** groups by folder. **Sessions** groups by whoever started the processes (e.g. one Claude session), and stopping a group stops everything that session left running. **All** is a flat list you can sort by CPU, Mem or Age. The panel remembers the last view.
-- **Panel:** one row per project, sorted by CPU (the order stays put while the panel is open). Expand a project to see its processes as a tree. Each row has a CPU sparkline of its last 60 samples (2–5 min; red when the latest is 80% or more); hover it for average and max.
-- **Origin:** under each command, who started it and how long ago, e.g. `← Claude · bullrun · 7d`. The tracker looks past shells and npm to the app or Claude session, and shows that session's folder. Ages over a day are orange. An `orphan` badge marks a process whose launcher has exited, so it's probably left behind. Generic project folders get their parent for context (`modeler/mcp`).
-- **Kill:** stopping one process sends SIGTERM right away. Stopping a whole project needs a second click (`Confirm?`), and children are stopped before parents. A process still running 3 s later gets a **Force kill** button (SIGKILL).
-- **Filter:** a `node` process counts as a dev process when its script or working folder is inside a watched folder (default `~/dev`). Its project is the nearest folder with a `package.json`.
-- **Light on CPU:** everything is read with in-process libproc calls, with no `ps` or `lsof`. CPU is sampled every 2 s while the panel is open and every 5 s while it's closed; ports are read every 10 s or when a new process appears.
+![Nodebar panel](docs/screenshot.png)
 
-Requires macOS 13+. Built with Swift 5.7 / Xcode 14.2 or newer.
+## Why
 
-## Build and run
+Activity Monitor shows dozens of identical `node` rows. Nodebar shows only the ones from your dev folders, sorted by project, and tells you who started each one and how long ago it started. That makes it easy to spot a stuck watcher or MCP servers left behind by old sessions.
+
+## Features
+
+- **Menu bar:** the number of dev processes and their total CPU, next to a gauge. The count turns orange when something was left behind.
+- **Three views:** **Projects** (by folder), **Sessions** (by whoever started them, e.g. one Claude Code session), and **All** (a flat list sortable by CPU, memory or age).
+- **For each process:** command, CPU history sparkline, CPU, memory, PID, listening port (click to open `localhost`), and origin, e.g. `← Claude · my-app · 3h`.
+- **Orphan badge:** marks processes whose launcher has exited.
+- **Kill:** stops one process right away, or a whole project/session after a second click. **Force kill** appears if a process ignores SIGTERM.
+- **Light on CPU:** no `ps` or `lsof`, only direct system calls. About 0.2% CPU when idle.
+
+## Install
+
+1. Download `Nodebar-vX.Y.Z.zip` from [Releases](../../releases), unzip it, and move **Nodebar** to Applications.
+2. The app isn't signed with an Apple Developer ID, so the first launch is blocked. Open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway**. You only need to do this once.
+3. Optional: in the app's **Settings…**, turn on **Launch at login**.
+
+Requires macOS 13 or later, on Apple Silicon or Intel.
+
+## Which processes are tracked
+
+A `node` process is tracked when its script or working folder is inside a watched folder (default `~/dev`; you can change the list in Settings). Its project is the nearest folder with a `package.json`.
+
+## Build from source
+
+Needs Xcode 14.2+ (or its Command Line Tools).
 
 ```sh
-./scripts/install.sh            # build, replace /Applications/CPU Tracker.app, restart it
+git clone <this repo>
+cd nodebar
+./scripts/install.sh      # build, copy to /Applications, launch
 ```
 
-After that, start it from Spotlight ("CPU Tracker") and turn on **Launch at login** in Settings.
-`./scripts/build-app.sh` only builds `build/CPU Tracker.app` without installing it.
-
-## Development
+Other commands:
 
 ```sh
-swift test                              # unit tests (paths, command names, grouping)
-swift run cpu-tracker-scan [folder…]    # print what the app would show, plus scan time
+swift test                          # unit tests
+swift run nodebar-scan [folder…]    # print what the app would show
+./scripts/build-app.sh              # build only, to build/Nodebar.app
 ```
 
-Layout:
+To publish a release, push a tag such as `v0.2.0`. GitHub Actions then builds a universal app and attaches the zip to the release.
 
-- `Sources/ProcessCore`: scanning (libproc), grouping, command formatting, kill
-- `Sources/CPUTracker`: SwiftUI app (MenuBarExtra panel, settings window)
-- `Sources/CLibProc`: C shim that exposes `<libproc.h>` to Swift
+## License
+
+[MIT](LICENSE)

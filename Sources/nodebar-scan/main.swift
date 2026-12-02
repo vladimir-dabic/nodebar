@@ -2,7 +2,7 @@ import Foundation
 import ProcessCore
 
 // Debug CLI: prints what the menu bar app would show.
-// Usage: cpu-tracker-scan [folder ...]   (default: ~/dev)
+// Usage: nodebar-scan [folder ...]   (default: ~/dev)
 let folders = CommandLine.arguments.count > 1 ? Array(CommandLine.arguments.dropFirst()) : ["~/dev"]
 let scanner = ProcessScanner(watchedFolders: folders)
 

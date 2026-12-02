@@ -9,7 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 @main
-struct CPUTrackerApp: App {
+struct NodebarApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var settings: AppSettings
     @StateObject private var model: TrackerModel
@@ -30,7 +30,7 @@ struct CPUTrackerApp: App {
         }
         .menuBarExtraStyle(.window)
 
-        Window("CPU Tracker Settings", id: "settings") {
+        Window("Nodebar Settings", id: "settings") {
             SettingsView()
                 .environmentObject(settings)
         }
