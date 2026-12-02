@@ -44,13 +44,40 @@ struct MenuBarLabel: View {
 
     var body: some View {
         if groups == 0 {
-            // Dimmed state: outline icon, no text.
-            Image(systemName: "hexagon")
+            // Dimmed gauge: nothing running.
+            Image(nsImage: GaugeIcon.dimmed)
         } else {
-            Image(systemName: "hexagon.fill")
+            Image(systemName: GaugeIcon.symbol(for: cpu))
             Text("\(groups) · \(Format.labelPercent(cpu))")
         }
     }
+}
+
+/// Menu bar gauge whose needle follows the total CPU of dev processes.
+enum GaugeIcon {
+    /// Total CPU can go above 100% on multi-core machines.
+    static func symbol(for cpu: Double) -> String {
+        switch cpu {
+        case ..<5: return "gauge.with.dots.needle.0percent"
+        case ..<25: return "gauge.with.dots.needle.33percent"
+        case ..<75: return "gauge.with.dots.needle.67percent"
+        default: return "gauge.with.dots.needle.100percent"
+        }
+    }
+
+    /// Template image drawn at reduced alpha, so the menu bar renders it dimmed in light and dark mode.
+    static let dimmed: NSImage = {
+        let config = NSImage.SymbolConfiguration(pointSize: 14, weight: .regular)
+        guard let base = NSImage(systemSymbolName: "gauge.with.dots.needle.0percent",
+                                 accessibilityDescription: "No dev processes")?
+            .withSymbolConfiguration(config) else { return NSImage() }
+        let image = NSImage(size: base.size, flipped: false) { rect in
+            base.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 0.45)
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }()
 }
 
 enum Format {
