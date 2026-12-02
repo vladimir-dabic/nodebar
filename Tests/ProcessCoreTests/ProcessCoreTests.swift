@@ -59,3 +59,13 @@ final class GroupingTests: XCTestCase {
         XCTAssertEqual(groups.map(\.path), ["/b", "/a"])
     }
 }
+
+final class ScannerHistoryTests: XCTestCase {
+    func testHistoryKeepsNewestSamplesOldestFirst() {
+        var history: [Double] = []
+        for i in 0..<(ProcessScanner.historyLength + 5) { ProcessScanner.append(Double(i), to: &history) }
+        XCTAssertEqual(history.count, ProcessScanner.historyLength)
+        XCTAssertEqual(history.first, 5)
+        XCTAssertEqual(history.last, Double(ProcessScanner.historyLength + 4))
+    }
+}

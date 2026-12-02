@@ -24,6 +24,11 @@ public final class ProcessScanner {
     private var ports: [ProcessIdentity: [UInt16]] = [:]
     private var lastPortScanAt: Date = .distantPast
 
+    /// Samples kept per process and per project for the sparklines (memory only).
+    public static let historyLength = 60
+    private var processHistory: [ProcessIdentity: [Double]] = [:]
+    private var projectHistory: [String: [Double]] = [:]
+
     public init(watchedFolders: [String]) {
         self.watchedFolders = watchedFolders
         self.roots = watchedFolders.map(Paths.normalize)
@@ -76,6 +81,7 @@ public final class ProcessScanner {
             var percent = 0.0
             if wallDelta > 0, let prev = lastCPUNanos[item.identity], cpu >= prev {
                 percent = Double(cpu - prev) / Double(wallDelta) * 100
+                Self.append(percent, to: &processHistory[item.identity, default: []])
             }
             return NodeProcess(
                 identity: item.identity,
@@ -90,7 +96,29 @@ public final class ProcessScanner {
             )
         }
         lastCPUNanos = cpuNow
-        return Grouping.groups(processes)
+        processHistory = processHistory.filter { cpuNow[$0.key] != nil }
+
+        var groups = Grouping.groups(processes)
+        var seenProjects = Set<String>()
+        for i in groups.indices {
+            let path = groups[i].path
+            seenProjects.insert(path)
+            if wallDelta > 0 { Self.append(groups[i].totalCPU, to: &projectHistory[path, default: []]) }
+            groups[i].cpuHistory = projectHistory[path] ?? []
+        }
+        projectHistory = projectHistory.filter { seenProjects.contains($0.key) }
+        return groups.map { group in
+            ProjectGroup(path: group.path, processes: group.processes.map { p in
+                var copy = p
+                copy.cpuHistory = processHistory[p.identity] ?? []
+                return copy
+            }, cpuHistory: group.cpuHistory)
+        }
+    }
+
+    static func append(_ value: Double, to history: inout [Double]) {
+        history.append(value)
+        if history.count > historyLength { history.removeFirst(history.count - historyLength) }
     }
 
     /// The nearest dev-node ancestor, looking through non-node intermediates such as

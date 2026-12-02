@@ -3,6 +3,7 @@ import ProcessCore
 import SwiftUI
 
 private enum Col {
+    static let history: CGFloat = 84
     static let cpu: CGFloat = 56
     static let mem: CGFloat = 64
     static let pid: CGFloat = 56
@@ -33,7 +34,7 @@ struct PanelView: View {
             Divider()
             footer
         }
-        .frame(width: 600)
+        .frame(width: 680)
         .background(WindowKeyObserver { model.panelOpen = $0 })
     }
 
@@ -60,6 +61,7 @@ struct PanelView: View {
     private var columnHeader: some View {
         HStack(spacing: 0) {
             Text("Project / command").frame(maxWidth: .infinity, alignment: .leading)
+            Text("CPU history").frame(width: Col.history, alignment: .leading)
             Text("CPU").frame(width: Col.cpu, alignment: .trailing)
             Text("Mem").frame(width: Col.mem, alignment: .trailing)
             Text("PID").frame(width: Col.pid, alignment: .trailing)
@@ -135,6 +137,7 @@ private struct ProjectSection: View {
                 .padding(.leading, 6)
 
                 Spacer(minLength: 8)
+                Sparkline(values: group.cpuHistory).frame(width: Col.history, alignment: .leading)
                 Text(Format.percent(group.totalCPU)).frame(width: Col.cpu, alignment: .trailing)
                 Text(Format.memory(group.totalMemory)).frame(width: Col.mem, alignment: .trailing)
                 Spacer().frame(width: Col.pid)
@@ -185,6 +188,7 @@ private struct ProcessRow: View {
                 .padding(.leading, 22 + CGFloat(process.depth) * 12)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .help(process.arguments.joined(separator: " ") + "\ncwd: " + Paths.abbreviateHome(process.cwd))
+            Sparkline(values: process.cpuHistory).frame(width: Col.history, alignment: .leading)
             Text(Format.percent(process.cpuPercent)).frame(width: Col.cpu, alignment: .trailing)
             Text(Format.memory(process.memoryBytes)).frame(width: Col.mem, alignment: .trailing)
             Text(String(process.pid)).frame(width: Col.pid, alignment: .trailing).foregroundStyle(.secondary)
@@ -202,6 +206,49 @@ private struct ProcessRow: View {
         .font(.callout)
         .padding(.horizontal, 12)
         .frame(height: 30)
+    }
+}
+
+/// Small CPU chart: newest sample on the right. The scale is the largest sample (at least 10%),
+/// so an idle process stays a flat line instead of magnifying noise.
+private struct Sparkline: View {
+    let values: [Double]
+
+    private var summary: String {
+        guard !values.isEmpty else { return "Collecting samples…" }
+        let avg = values.reduce(0, +) / Double(values.count)
+        return "Last \(values.count) samples: avg \(Format.percent(avg)), max \(Format.percent(values.max() ?? 0))"
+    }
+
+    var body: some View {
+        Canvas { ctx, size in
+            let baseline = Path { $0.move(to: CGPoint(x: 0, y: size.height - 0.5)); $0.addLine(to: CGPoint(x: size.width, y: size.height - 0.5)) }
+            ctx.stroke(baseline, with: .color(.secondary.opacity(0.25)), lineWidth: 1)
+            guard values.count > 1 else { return }
+
+            let top = max(values.max() ?? 0, 10)
+            let step = size.width / CGFloat(ProcessScanner.historyLength - 1)
+            let startX = size.width - CGFloat(values.count - 1) * step
+            func point(_ i: Int) -> CGPoint {
+                CGPoint(x: startX + CGFloat(i) * step,
+                        y: size.height - 1 - CGFloat(min(values[i] / top, 1)) * (size.height - 2))
+            }
+            var line = Path()
+            line.move(to: point(0))
+            for i in 1..<values.count { line.addLine(to: point(i)) }
+            var area = line
+            area.addLine(to: CGPoint(x: point(values.count - 1).x, y: size.height))
+            area.addLine(to: CGPoint(x: startX, y: size.height))
+            area.closeSubpath()
+
+            let hot = (values.last ?? 0) >= 80
+            let color: Color = hot ? .red : .accentColor
+            ctx.fill(area, with: .color(color.opacity(0.18)))
+            ctx.stroke(line, with: .color(color), lineWidth: 1.2)
+        }
+        .frame(height: 16)
+        .padding(.trailing, 8)
+        .help(summary)
     }
 }
 

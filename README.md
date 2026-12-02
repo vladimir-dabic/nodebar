@@ -3,7 +3,7 @@
 A macOS menu bar app that shows the Node.js processes you run while developing: which project they belong to, CPU, memory, PID and listening port. You can stop them from the menu bar.
 
 - **Menu bar:** the number of active projects and their total CPU (`3 · 42%`) next to a gauge whose needle follows that CPU. With no dev processes, only a dimmed gauge shows.
-- **Panel:** one row per project, sorted by CPU (the order stays put while the panel is open). Expand a project to see its processes as a tree.
+- **Panel:** one row per project, sorted by CPU (the order stays put while the panel is open). Expand a project to see its processes as a tree. Each row has a CPU sparkline of its last 60 samples (2–5 min; red when the latest is 80% or more); hover it for average and max.
 - **Kill:** stopping one process sends SIGTERM right away. Stopping a whole project needs a second click (`Confirm?`), and children are stopped before parents. A process still running 3 s later gets a **Force kill** button (SIGKILL).
 - **Filter:** a `node` process counts as a dev process when its script or working folder is inside a watched folder (default `~/dev`). Its project is the nearest folder with a `package.json`.
 - **Light on CPU:** everything is read with in-process libproc calls, with no `ps` or `lsof`. CPU is sampled every 2 s while the panel is open and every 5 s while it's closed; ports are read every 10 s or when a new process appears.

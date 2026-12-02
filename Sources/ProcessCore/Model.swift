@@ -23,6 +23,8 @@ public struct NodeProcess: Identifiable, Hashable {
     public var ports: [UInt16]
     /// Depth inside its project's process tree (0 = top-level).
     public var depth: Int = 0
+    /// Recent CPU % samples, oldest first (at most `ProcessScanner.historyLength`).
+    public var cpuHistory: [Double] = []
 
     public var pid: pid_t { identity.pid }
     public var id: ProcessIdentity { identity }
@@ -31,6 +33,8 @@ public struct NodeProcess: Identifiable, Hashable {
 public struct ProjectGroup: Identifiable, Hashable {
     public let path: String
     public let processes: [NodeProcess]   // tree order: parent before its children
+    /// Recent total CPU % samples of the project, oldest first.
+    public var cpuHistory: [Double] = []
 
     public var id: String { path }
     public var name: String { (path as NSString).lastPathComponent }
@@ -120,7 +124,7 @@ public enum Grouping {
     public static func groups(_ processes: [NodeProcess]) -> [ProjectGroup] {
         let byProject = Dictionary(grouping: processes, by: \.projectPath)
         return byProject.map { path, procs in
-            ProjectGroup(path: path, processes: treeOrder(procs))
+            ProjectGroup(path: path, processes: treeOrder(procs), cpuHistory: [])
         }
         .sorted { a, b in
             let ca = (a.totalCPU * 10).rounded(), cb = (b.totalCPU * 10).rounded()
