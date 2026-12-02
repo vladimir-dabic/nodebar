@@ -88,6 +88,17 @@ enum Format {
         value < 10 ? String(format: "%.1f%%", value) : String(format: "%.0f%%", value)
     }
 
+    /// Compact age: "now", "12m", "5h", "7d".
+    static func age(since date: Date) -> String {
+        let seconds = max(0, Date().timeIntervalSince(date))
+        switch seconds {
+        case ..<60: return "now"
+        case ..<3600: return "\(Int(seconds / 60))m"
+        case ..<86400: return "\(Int(seconds / 3600))h"
+        default: return "\(Int(seconds / 86400))d"
+        }
+    }
+
     static func memory(_ bytes: UInt64) -> String {
         let mb = Double(bytes) / 1_048_576
         return mb >= 1024 ? String(format: "%.1f GB", mb / 1024) : String(format: "%.0f MB", mb)

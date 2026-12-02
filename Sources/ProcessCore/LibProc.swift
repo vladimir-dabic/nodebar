@@ -25,6 +25,12 @@ enum LibProc {
         return String(cString: buf)
     }
 
+    static func path(_ pid: pid_t) -> String? {
+        var buf = [CChar](repeating: 0, count: 4096)
+        guard proc_pidpath(pid, &buf, UInt32(buf.count)) > 0 else { return nil }
+        return String(cString: buf)
+    }
+
     static func taskAllInfo(_ pid: pid_t) -> proc_taskallinfo? {
         var info = proc_taskallinfo()
         let size = Int32(MemoryLayout<proc_taskallinfo>.size)

@@ -2,6 +2,11 @@ import AppKit
 import ProcessCore
 import SwiftUI
 
+private enum Row {
+    static let project: CGFloat = 30
+    static let process: CGFloat = 40
+}
+
 private enum Col {
     static let history: CGFloat = 84
     static let cpu: CGFloat = 56
@@ -40,8 +45,10 @@ struct PanelView: View {
 
     /// The window sizes to content, so give the scroll view an explicit height.
     private var listHeight: CGFloat {
-        let rows = model.groups.reduce(0) { $0 + 1 + (model.expanded.contains($1.id) ? $1.processes.count : 0) }
-        return min(CGFloat(rows) * 30 + 4, 440)
+        let height = model.groups.reduce(CGFloat(0)) { total, group in
+            total + Row.project + (model.expanded.contains(group.id) ? CGFloat(group.processes.count) * Row.process : 0)
+        }
+        return min(height + 4, 480)
     }
 
     private var header: some View {
@@ -146,7 +153,7 @@ private struct ProjectSection: View {
             }
             .monospacedDigit()
             .padding(.horizontal, 12)
-            .frame(height: 30)
+            .frame(height: Row.project)
 
             if isExpanded {
                 ForEach(group.processes) { ProcessRow(process: $0) }
@@ -181,13 +188,16 @@ private struct ProcessRow: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            Text(process.command)
-                .font(.system(.callout, design: .monospaced))
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .padding(.leading, 22 + CGFloat(process.depth) * 12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .help(process.arguments.joined(separator: " ") + "\ncwd: " + Paths.abbreviateHome(process.cwd))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(process.command)
+                    .font(.system(.callout, design: .monospaced))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                OriginLine(process: process)
+            }
+            .padding(.leading, 22 + CGFloat(process.depth) * 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .help(tooltip)
             Sparkline(values: process.cpuHistory).frame(width: Col.history, alignment: .leading)
             Text(Format.percent(process.cpuPercent)).frame(width: Col.cpu, alignment: .trailing)
             Text(Format.memory(process.memoryBytes)).frame(width: Col.mem, alignment: .trailing)
@@ -205,7 +215,44 @@ private struct ProcessRow: View {
         .monospacedDigit()
         .font(.callout)
         .padding(.horizontal, 12)
-        .frame(height: 30)
+        .frame(height: Row.process)
+    }
+
+    private var tooltip: String {
+        var lines = [process.arguments.joined(separator: " "), "cwd: " + Paths.abbreviateHome(process.cwd)]
+        if let launcher = process.launcher {
+            lines.append("Started by: " + launcher.app + (launcher.folder.map { " in " + Paths.abbreviateHome($0) } ?? ""))
+        }
+        lines.append("Running for " + Format.age(since: process.startDate))
+        if process.isOrphan { lines.append("Orphan: whatever started it has exited.") }
+        return lines.joined(separator: "\n")
+    }
+}
+
+/// "← Claude · bullrun · 7d" plus an orphan badge: which session a process belongs to.
+private struct OriginLine: View {
+    let process: NodeProcess
+
+    private var isOld: Bool { Date().timeIntervalSince(process.startDate) > 24 * 3600 }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if let launcher = process.launcher {
+                Text("← " + launcher.label).lineLimit(1).truncationMode(.tail)
+                Text("·")
+            }
+            Text(Format.age(since: process.startDate))
+                .foregroundColor(isOld ? .orange : nil)
+            if process.isOrphan {
+                Text("orphan")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 5)
+                    .background(Capsule().fill(Color.orange))
+            }
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
     }
 }
 

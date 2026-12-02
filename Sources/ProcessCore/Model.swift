@@ -18,6 +18,10 @@ public struct NodeProcess: Identifiable, Hashable {
     public let command: String
     public let cwd: String
     public let projectPath: String
+    /// The app/session that started it (looking past shells and npm), if known.
+    public var launcher: Launcher? = nil
+    /// The launcher is gone and the process was reparented to launchd: probably left behind.
+    public var isOrphan: Bool = false
     public var cpuPercent: Double
     public var memoryBytes: UInt64
     public var ports: [UInt16]
@@ -27,6 +31,7 @@ public struct NodeProcess: Identifiable, Hashable {
     public var cpuHistory: [Double] = []
 
     public var pid: pid_t { identity.pid }
+    public var startDate: Date { Date(timeIntervalSince1970: Double(identity.startTime) / 1_000_000) }
     public var id: ProcessIdentity { identity }
 }
 
@@ -37,7 +42,7 @@ public struct ProjectGroup: Identifiable, Hashable {
     public var cpuHistory: [Double] = []
 
     public var id: String { path }
-    public var name: String { (path as NSString).lastPathComponent }
+    public var name: String { Paths.displayName(forProject: path) }
     public var totalCPU: Double { processes.reduce(0) { $0 + $1.cpuPercent } }
     public var totalMemory: UInt64 { processes.reduce(0) { $0 + $1.memoryBytes } }
     public var ports: [UInt16] { Array(Set(processes.flatMap(\.ports))).sorted() }
@@ -59,6 +64,18 @@ public enum Paths {
     public static func normalize(_ path: String) -> String {
         let expanded = (path as NSString).expandingTildeInPath
         return URL(fileURLWithPath: expanded).resolvingSymlinksInPath().path
+    }
+
+    /// Generic folder names get their parent for context: ".../modeler/mcp" → "modeler/mcp".
+    static let genericNames: Set<String> = [
+        "mcp", "server", "app", "web", "api", "client", "frontend", "backend", "src", "site", "ui", "cli",
+    ]
+
+    public static func displayName(forProject path: String) -> String {
+        let name = (path as NSString).lastPathComponent
+        guard genericNames.contains(name.lowercased()) else { return name }
+        let parent = ((path as NSString).deletingLastPathComponent as NSString).lastPathComponent
+        return parent.isEmpty || parent == "/" ? name : "\(parent)/\(name)"
     }
 
     public static func abbreviateHome(_ path: String) -> String {
@@ -83,6 +100,76 @@ public enum Paths {
             current = (current as NSString).deletingLastPathComponent
         }
         return dir
+    }
+}
+
+public struct Launcher: Hashable {
+    public let app: String        // "Claude", "VS Code", "Terminal", "zsh"…
+    public let folder: String?    // working folder of the launching session
+
+    public init(app: String, folder: String?) {
+        self.app = app
+        self.folder = folder
+    }
+
+    public var label: String {
+        guard let folder else { return app }
+        return "\(app) · \((folder as NSString).lastPathComponent)"
+    }
+}
+
+public enum LauncherResolver {
+    public struct Info {
+        public let name: String
+        public let ppid: pid_t
+        public let cwd: String?
+        public let path: String?
+
+        public init(name: String, ppid: pid_t, cwd: String?, path: String? = nil) {
+            self.name = name
+            self.ppid = ppid
+            self.cwd = cwd
+            self.path = path
+        }
+    }
+
+    /// Processes that only pass a command along; the launcher is whatever started them.
+    static let wrappers: Set<String> = [
+        "sh", "bash", "zsh", "fish", "dash", "env", "login", "caffeinate",
+        "node", "npm", "npx", "pnpm", "yarn", "bun", "tsx", "nodemon",
+    ]
+
+    /// Walks up from the parent, past shells and package managers, to the app or session
+    /// that started the process. Its folder is the launcher's cwd, or the nearest shell's
+    /// cwd when the launcher sits in / or ~ (e.g. Terminal).
+    public static func resolve(startingAt parent: pid_t, lookup: (pid_t) -> Info?) -> Launcher? {
+        var pid = parent
+        var nearestCwd: String?
+        var first: Info?
+        for _ in 0..<8 {
+            guard pid > 1, let info = lookup(pid) else { break }
+            if first == nil { first = info }
+            if wrappers.contains(info.name.lowercased()) {
+                if nearestCwd == nil, let cwd = info.cwd, isUseful(cwd) { nearestCwd = cwd }
+                pid = info.ppid
+                continue
+            }
+            let own = info.cwd.flatMap { isUseful($0) ? $0 : nil }
+            return Launcher(app: displayName(info), folder: own ?? nearestCwd)
+        }
+        guard let first else { return nil }
+        return Launcher(app: displayName(first), folder: nearestCwd)
+    }
+
+    static func isUseful(_ cwd: String) -> Bool { cwd != "/" && cwd != NSHomeDirectory() }
+
+    static func displayName(_ info: Info) -> String {
+        let name = info.name
+        // Claude Code runs from ~/.local/share/claude/versions/<version>, so its name is a version.
+        if name.lowercased() == "claude" || (info.path?.contains("/claude/") ?? false) { return "Claude" }
+        if name.hasPrefix("Code Helper") || name == "Electron" || name == "Code" { return "VS Code" }
+        if name.hasPrefix("Cursor") { return "Cursor" }
+        return name
     }
 }
 

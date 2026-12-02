@@ -18,10 +18,12 @@ for g in groups {
                  g.name, Paths.abbreviateHome(g.path), g.totalCPU,
                  Double(g.totalMemory) / 1_048_576, g.ports.map(String.init).joined(separator: ",")))
     for p in g.processes {
-        print(String(format: "  %@%-7d %5.1f%% %6.0f MB  %@  %@",
+        let age = Int(Date().timeIntervalSince(p.startDate) / 60)
+        print(String(format: "  %@%-7d %5.1f%% %6.0f MB  %@  %@   ← %@ · %dmin%@",
                      String(repeating: "  ", count: p.depth), p.pid, p.cpuPercent,
                      Double(p.memoryBytes) / 1_048_576,
-                     p.ports.map(String.init).joined(separator: ","), p.command))
+                     p.ports.map(String.init).joined(separator: ","), p.command,
+                     p.launcher?.label ?? "?", age, p.isOrphan ? " ORPHAN" : ""))
     }
 }
 if groups.isEmpty { print("No node processes under \(folders.joined(separator: ", "))") }

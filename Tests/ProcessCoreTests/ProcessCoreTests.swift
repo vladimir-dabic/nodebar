@@ -69,3 +69,47 @@ final class ScannerHistoryTests: XCTestCase {
         XCTAssertEqual(history.last, Double(ProcessScanner.historyLength + 4))
     }
 }
+
+final class LauncherTests: XCTestCase {
+    private func table(_ rows: [pid_t: LauncherResolver.Info]) -> (pid_t) -> LauncherResolver.Info? { { rows[$0] } }
+
+    func testMCPStartedByClaudeShowsSessionProject() {
+        let lookup = table([100: .init(name: "claude", ppid: 50, cwd: "/u/dev/bullrun")])
+        let l = LauncherResolver.resolve(startingAt: 100, lookup: lookup)
+        XCTAssertEqual(l?.label, "Claude · bullrun")
+    }
+
+    func testClaudeVersionNamedBinaryIsRecognizedByPath() {
+        let lookup = table([100: .init(name: "2.1.334", ppid: 50, cwd: "/u/dev/klotboard",
+                                       path: "/u/.local/share/claude/versions/2.1.334")])
+        XCTAssertEqual(LauncherResolver.resolve(startingAt: 100, lookup: lookup)?.label, "Claude · klotboard")
+    }
+
+    func testSkipsShellAndNpmUpToTerminalUsingShellFolder() {
+        let lookup = table([
+            30: .init(name: "node", ppid: 20, cwd: "/u/dev/app"),      // npm run dev
+            20: .init(name: "zsh", ppid: 10, cwd: "/u/dev/app"),
+            10: .init(name: "login", ppid: 5, cwd: "/"),
+            5: .init(name: "Terminal", ppid: 1, cwd: "/"),
+        ])
+        XCTAssertEqual(LauncherResolver.resolve(startingAt: 30, lookup: lookup)?.label, "Terminal · app")
+    }
+
+    func testShellStartedByClaudeIsAttributedToClaude() {
+        let lookup = table([
+            20: .init(name: "zsh", ppid: 10, cwd: "/u/dev/general-ideas"),
+            10: .init(name: "claude", ppid: 1, cwd: "/u/dev/general-ideas"),
+        ])
+        XCTAssertEqual(LauncherResolver.resolve(startingAt: 20, lookup: lookup)?.label, "Claude · general-ideas")
+    }
+
+    func testOnlyWrappersFallsBackToFirstParent() {
+        let lookup = table([20: .init(name: "zsh", ppid: 1, cwd: "/u/dev/x")])
+        XCTAssertEqual(LauncherResolver.resolve(startingAt: 20, lookup: lookup)?.label, "zsh · x")
+    }
+
+    func testGenericProjectNamesGetParent() {
+        XCTAssertEqual(Paths.displayName(forProject: "/u/dev/AI/modeler/mcp"), "modeler/mcp")
+        XCTAssertEqual(Paths.displayName(forProject: "/u/dev/AI/klotboard"), "klotboard")
+    }
+}

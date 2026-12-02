@@ -12,10 +12,18 @@ public final class ProcessScanner {
 
     private var roots: [String]
 
+    private struct DevInfo {
+        let arguments: [String]
+        let command: String
+        let cwd: String
+        let projectPath: String
+        let launcher: Launcher?
+    }
+
     private struct StaticInfo {
         let startTime: UInt64
         /// nil = a node process outside the watched folders (cached so we don't re-read it).
-        let dev: (arguments: [String], command: String, cwd: String, projectPath: String)?
+        let dev: DevInfo?
     }
 
     private var staticInfo: [pid_t: StaticInfo] = [:]
@@ -39,7 +47,7 @@ public final class ProcessScanner {
         let wallDelta = lastSampleAt.map { now > $0 ? now - $0 : 0 } ?? 0
         lastSampleAt = now
 
-        var found: [(info: proc_taskallinfo, identity: ProcessIdentity, dev: (arguments: [String], command: String, cwd: String, projectPath: String))] = []
+        var found: [(info: proc_taskallinfo, identity: ProcessIdentity, dev: DevInfo)] = []
         var alivePIDs = Set<pid_t>()
         var ppidOf: [pid_t: pid_t] = [:]
 
@@ -52,7 +60,7 @@ public final class ProcessScanner {
             var entry = cached
             if entry == nil || entry!.startTime != start {
                 if cached != nil, LibProc.name(pid) != "node" { staticInfo[pid] = nil; continue }
-                entry = StaticInfo(startTime: start, dev: classify(pid))
+                entry = StaticInfo(startTime: start, dev: classify(pid, ppid: pid_t(info.pbsd.pbi_ppid)))
                 staticInfo[pid] = entry
             }
             alivePIDs.insert(pid)
@@ -90,6 +98,8 @@ public final class ProcessScanner {
                 command: item.dev.command,
                 cwd: item.dev.cwd,
                 projectPath: item.dev.projectPath,
+                launcher: item.dev.launcher,
+                isOrphan: ppidOf[item.identity.pid] == 1,
                 cpuPercent: percent,
                 memoryBytes: item.info.ptinfo.pti_resident_size,
                 ports: ports[item.identity] ?? []
@@ -139,7 +149,7 @@ public final class ProcessScanner {
         return direct
     }
 
-    private func classify(_ pid: pid_t) -> (arguments: [String], command: String, cwd: String, projectPath: String)? {
+    private func classify(_ pid: pid_t, ppid: pid_t) -> DevInfo? {
         let cwd = LibProc.cwd(pid) ?? ""
         let args = LibProc.arguments(pid) ?? []
 
@@ -149,13 +159,24 @@ public final class ProcessScanner {
            let root = roots.first(where: { Paths.isUnder(script, $0) }) {
             let dir = (script as NSString).deletingLastPathComponent
             let project = Paths.projectRoot(from: dir, within: root)
-            return (args, CommandFormatter.display(arguments: args, projectPath: project), cwd, project)
+            return DevInfo(arguments: args, command: CommandFormatter.display(arguments: args, projectPath: project),
+                           cwd: cwd, projectPath: project, launcher: launcher(ppid))
         }
         if let root = roots.first(where: { Paths.isUnder(cwd, $0) }) {
             let project = Paths.projectRoot(from: cwd, within: root)
-            return (args, CommandFormatter.display(arguments: args, projectPath: project), cwd, project)
+            return DevInfo(arguments: args, command: CommandFormatter.display(arguments: args, projectPath: project),
+                           cwd: cwd, projectPath: project, launcher: launcher(ppid))
         }
         return nil
+    }
+
+    /// Who started the process, e.g. the Claude session (and its project) that runs an MCP server.
+    private func launcher(_ ppid: pid_t) -> Launcher? {
+        LauncherResolver.resolve(startingAt: ppid) { pid in
+            guard let info = LibProc.taskAllInfo(pid) else { return nil }
+            return LauncherResolver.Info(name: LibProc.name(pid) ?? "?", ppid: pid_t(info.pbsd.pbi_ppid),
+                                         cwd: LibProc.cwd(pid), path: LibProc.path(pid))
+        }
     }
 
     static func scriptPath(_ args: [String], cwd: String) -> String? {
