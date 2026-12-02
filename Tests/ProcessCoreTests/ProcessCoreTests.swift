@@ -54,6 +54,17 @@ final class GroupingTests: XCTestCase {
         XCTAssertEqual(groups[0].killOrder.map(\.pid), [30, 20, 10])
     }
 
+    func testSessionsGroupAcrossProjectsAndSumHistory() {
+        let claudeA = Launcher(app: "Claude", folder: "/u/dev/a")
+        var p1 = proc(1, parent: 0, project: "/u/dev/x", cpu: 2); p1.launcher = claudeA; p1.cpuHistory = [1, 2]
+        var p2 = proc(2, parent: 0, project: "/u/dev/y", cpu: 3); p2.launcher = claudeA; p2.cpuHistory = [3]
+        var p3 = proc(3, parent: 0, project: "/u/dev/x", cpu: 0); p3.launcher = Launcher(app: "Claude", folder: "/u/dev/b")
+        let sessions = Grouping.sessions([p1, p2, p3])
+        XCTAssertEqual(sessions.map(\.name), ["Claude · a", "Claude · b"])
+        XCTAssertEqual(sessions[0].processes.map(\.pid), [1, 2])
+        XCTAssertEqual(sessions[0].cpuHistory, [1, 5])
+    }
+
     func testProjectsSortedByCPU() {
         let groups = Grouping.groups([proc(1, parent: 0, project: "/a", cpu: 1), proc(2, parent: 0, project: "/b", cpu: 50)])
         XCTAssertEqual(groups.map(\.path), ["/b", "/a"])

@@ -16,6 +16,15 @@ private enum Col {
     static let action: CGFloat = 78
 }
 
+enum RowContext {
+    /// Inside a project: show who started it.
+    case project
+    /// Inside a session: show which project it runs.
+    case session
+    /// Flat list: show both.
+    case all
+}
+
 struct PanelView: View {
     @EnvironmentObject private var model: TrackerModel
     @EnvironmentObject private var settings: AppSettings
@@ -25,14 +34,12 @@ struct PanelView: View {
         VStack(spacing: 0) {
             header
             Divider()
-            if model.groups.isEmpty {
+            if model.processCount == 0 {
                 emptyState
             } else {
                 columnHeader
                 ScrollView {
-                    VStack(spacing: 0) {
-                        ForEach(model.groups) { ProjectSection(group: $0) }
-                    }
+                    VStack(spacing: 0) { list }
                 }
                 .frame(height: listHeight)
             }
@@ -43,20 +50,48 @@ struct PanelView: View {
         .background(WindowKeyObserver { model.panelOpen = $0 })
     }
 
+    @ViewBuilder private var list: some View {
+        switch model.viewMode {
+        case .projects:
+            ForEach(model.projects) { GroupSection(group: $0, context: .project) }
+        case .sessions:
+            ForEach(model.sessions) { GroupSection(group: $0, context: .session) }
+        case .all:
+            ForEach(model.allProcesses) { p in
+                ProcessRow(process: p, context: .all)
+                Divider().opacity(0.3)
+            }
+        }
+    }
+
     /// The window sizes to content, so give the scroll view an explicit height.
     private var listHeight: CGFloat {
-        let height = model.groups.reduce(CGFloat(0)) { total, group in
-            total + Row.project + (model.expanded.contains(group.id) ? CGFloat(group.processes.count) * Row.process : 0)
+        func groupsHeight<G: ProcessGroupProtocol>(_ groups: [G]) -> CGFloat {
+            groups.reduce(CGFloat(0)) { total, group in
+                total + Row.project + (model.expanded.contains(group.id) ? CGFloat(group.processes.count) * Row.process : 0)
+            }
+        }
+        let height: CGFloat
+        switch model.viewMode {
+        case .projects: height = groupsHeight(model.projects)
+        case .sessions: height = groupsHeight(model.sessions)
+        case .all: height = CGFloat(model.allProcesses.count) * (Row.process + 1)
         }
         return min(height + 4, 480)
     }
 
     private var header: some View {
-        HStack {
+        HStack(spacing: 12) {
             Text("Node dev processes").font(.headline)
+            Picker("View", selection: $model.viewMode) {
+                ForEach(ViewMode.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
             Spacer()
-            if !model.groups.isEmpty {
-                Text("\(model.groups.count) proj · CPU \(Format.percent(model.totalCPU))")
+            if model.processCount > 0 {
+                Text(summary)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
             }
@@ -65,13 +100,24 @@ struct PanelView: View {
         .padding(.vertical, 8)
     }
 
+    private var summary: String {
+        var parts = ["\(model.processCount) proc"]
+        if model.orphanCount > 0 { parts.append("\(model.orphanCount) orphan") }
+        parts.append("CPU \(Format.percent(model.totalCPU))")
+        return parts.joined(separator: " · ")
+    }
+
     private var columnHeader: some View {
         HStack(spacing: 0) {
-            Text("Project / command").frame(maxWidth: .infinity, alignment: .leading)
+            Text(firstColumnTitle).frame(maxWidth: .infinity, alignment: .leading)
             Text("CPU history").frame(width: Col.history, alignment: .leading)
-            Text("CPU").frame(width: Col.cpu, alignment: .trailing)
-            Text("Mem").frame(width: Col.mem, alignment: .trailing)
-            Text("PID").frame(width: Col.pid, alignment: .trailing)
+            sortable("CPU", .cpu).frame(width: Col.cpu, alignment: .trailing)
+            sortable("Mem", .memory).frame(width: Col.mem, alignment: .trailing)
+            if model.viewMode == .all {
+                sortable("Age", .age).frame(width: Col.pid, alignment: .trailing)
+            } else {
+                Text("PID").frame(width: Col.pid, alignment: .trailing)
+            }
             Text("Port").frame(width: Col.port, alignment: .trailing)
             Spacer().frame(width: Col.action)
         }
@@ -79,6 +125,31 @@ struct PanelView: View {
         .foregroundStyle(.secondary)
         .padding(.horizontal, 12)
         .padding(.vertical, 4)
+    }
+
+    private var firstColumnTitle: String {
+        switch model.viewMode {
+        case .projects: return "Project / command"
+        case .sessions: return "Started by / command"
+        case .all: return "Command"
+        }
+    }
+
+    /// In the All view, CPU/Mem/Age headers sort the list (highest first, oldest first).
+    @ViewBuilder private func sortable(_ title: String, _ key: SortKey) -> some View {
+        if model.viewMode == .all {
+            Button { model.sortKey = key } label: {
+                HStack(spacing: 2) {
+                    Text(title)
+                    if model.sortKey == key { Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)) }
+                }
+                .foregroundColor(model.sortKey == key ? .primary : .secondary)
+            }
+            .buttonStyle(.plain)
+            .help("Sort by \(title)")
+        } else {
+            Text(title)
+        }
     }
 
     private var emptyState: some View {
@@ -109,9 +180,10 @@ struct PanelView: View {
     }
 }
 
-private struct ProjectSection: View {
+private struct GroupSection<G: ProcessGroupProtocol>: View {
     @EnvironmentObject private var model: TrackerModel
-    let group: ProjectGroup
+    let group: G
+    let context: RowContext
 
     private var isExpanded: Bool { model.expanded.contains(group.id) }
 
@@ -130,18 +202,23 @@ private struct ProjectSection: View {
                             .font(.caption2)
                             .padding(.horizontal, 5)
                             .background(Capsule().fill(.quaternary))
+                        if group.processes.contains(where: \.isOrphan) {
+                            OrphanBadge()
+                        }
                     }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help(Paths.abbreviateHome(group.path))
+                .help(group.folder.map(Paths.abbreviateHome) ?? group.name)
 
-                Button { model.revealInFinder(group.path) } label: {
-                    Image(systemName: "folder").font(.caption)
+                if let folder = group.folder {
+                    Button { model.revealInFinder(folder) } label: {
+                        Image(systemName: "folder").font(.caption)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Open in Finder")
+                    .padding(.leading, 6)
                 }
-                .buttonStyle(.borderless)
-                .help("Open in Finder")
-                .padding(.leading, 6)
 
                 Spacer(minLength: 8)
                 Sparkline(values: group.cpuHistory).frame(width: Col.history, alignment: .leading)
@@ -149,25 +226,25 @@ private struct ProjectSection: View {
                 Text(Format.memory(group.totalMemory)).frame(width: Col.mem, alignment: .trailing)
                 Spacer().frame(width: Col.pid)
                 PortsView(ports: group.ports).frame(width: Col.port, alignment: .trailing)
-                projectKillButton.frame(width: Col.action, alignment: .trailing)
+                killButton.frame(width: Col.action, alignment: .trailing)
             }
             .monospacedDigit()
             .padding(.horizontal, 12)
             .frame(height: Row.project)
 
             if isExpanded {
-                ForEach(group.processes) { ProcessRow(process: $0) }
+                ForEach(group.processes) { ProcessRow(process: $0, context: context) }
             }
             Divider().opacity(0.5)
         }
     }
 
-    @ViewBuilder private var projectKillButton: some View {
+    @ViewBuilder private var killButton: some View {
         let stubborn = group.processes.map(\.identity).filter(model.stubborn.contains)
         if !stubborn.isEmpty {
             ForceKillButton { model.forceKill(stubborn) }
-        } else if model.confirmingProject == group.id {
-            Button { model.killProject(group) } label: {
+        } else if model.confirmingGroup == group.id {
+            Button { model.killGroup(group) } label: {
                 Text("Confirm?")
                     .font(.caption.weight(.semibold))
                     .foregroundColor(.white)
@@ -175,9 +252,9 @@ private struct ProjectSection: View {
                     .background(Capsule().fill(Color.red))
             }
             .buttonStyle(.plain)
-            .help("Click again to stop every process in this project")
+            .help("Click again to stop every process in this group")
         } else {
-            KillButton(help: "Stop the whole project (asks to confirm)") { model.killProject(group) }
+            KillButton(help: "Stop every process in this group (asks to confirm)") { model.killGroup(group) }
         }
     }
 }
@@ -185,6 +262,9 @@ private struct ProjectSection: View {
 private struct ProcessRow: View {
     @EnvironmentObject private var model: TrackerModel
     let process: NodeProcess
+    let context: RowContext
+
+    private var indent: CGFloat { context == .all ? 0 : 22 + CGFloat(process.depth) * 12 }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -193,15 +273,23 @@ private struct ProcessRow: View {
                     .font(.system(.callout, design: .monospaced))
                     .lineLimit(1)
                     .truncationMode(.middle)
-                OriginLine(process: process)
+                OriginLine(process: process, context: context)
             }
-            .padding(.leading, 22 + CGFloat(process.depth) * 12)
+            .padding(.leading, indent)
             .frame(maxWidth: .infinity, alignment: .leading)
             .help(tooltip)
             Sparkline(values: process.cpuHistory).frame(width: Col.history, alignment: .leading)
             Text(Format.percent(process.cpuPercent)).frame(width: Col.cpu, alignment: .trailing)
             Text(Format.memory(process.memoryBytes)).frame(width: Col.mem, alignment: .trailing)
-            Text(String(process.pid)).frame(width: Col.pid, alignment: .trailing).foregroundStyle(.secondary)
+            Group {
+                if context == .all {
+                    Text(Format.age(since: process.startDate))
+                } else {
+                    Text(String(process.pid))
+                }
+            }
+            .frame(width: Col.pid, alignment: .trailing)
+            .foregroundStyle(.secondary)
             PortsView(ports: process.ports).frame(width: Col.port, alignment: .trailing)
             Group {
                 if model.stubborn.contains(process.identity) {
@@ -219,7 +307,9 @@ private struct ProcessRow: View {
     }
 
     private var tooltip: String {
-        var lines = [process.arguments.joined(separator: " "), "cwd: " + Paths.abbreviateHome(process.cwd)]
+        var lines = [process.arguments.joined(separator: " "),
+                     "PID \(process.pid) · cwd: " + Paths.abbreviateHome(process.cwd),
+                     "Project: " + Paths.abbreviateHome(process.projectPath)]
         if let launcher = process.launcher {
             lines.append("Started by: " + launcher.app + (launcher.folder.map { " in " + Paths.abbreviateHome($0) } ?? ""))
         }
@@ -229,30 +319,46 @@ private struct ProcessRow: View {
     }
 }
 
-/// "← Claude · bullrun · 7d" plus an orphan badge: which session a process belongs to.
+/// Second line of a process row: where it belongs, how old it is, and an orphan badge.
 private struct OriginLine: View {
     let process: NodeProcess
+    let context: RowContext
 
     private var isOld: Bool { Date().timeIntervalSince(process.startDate) > 24 * 3600 }
+    private var project: String { Paths.displayName(forProject: process.projectPath) }
+
+    private var parts: [String] {
+        let launcher = process.launcher.map { "← " + $0.label }
+        switch context {
+        case .project: return [launcher].compactMap { $0 }
+        case .session: return [project]
+        case .all: return [project, launcher].compactMap { $0 }
+        }
+    }
 
     var body: some View {
         HStack(spacing: 4) {
-            if let launcher = process.launcher {
-                Text("← " + launcher.label).lineLimit(1).truncationMode(.tail)
+            ForEach(parts, id: \.self) { part in
+                Text(part).lineLimit(1).truncationMode(.tail)
                 Text("·")
             }
             Text(Format.age(since: process.startDate))
                 .foregroundColor(isOld ? .orange : nil)
-            if process.isOrphan {
-                Text("orphan")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 5)
-                    .background(Capsule().fill(Color.orange))
-            }
+            if process.isOrphan { OrphanBadge() }
         }
         .font(.caption)
         .foregroundStyle(.secondary)
+    }
+}
+
+private struct OrphanBadge: View {
+    var body: some View {
+        Text("orphan")
+            .font(.caption2.weight(.semibold))
+            .foregroundColor(.white)
+            .padding(.horizontal, 5)
+            .background(Capsule().fill(Color.orange))
+            .help("Whatever started this process has exited; it was probably left behind.")
     }
 }
 

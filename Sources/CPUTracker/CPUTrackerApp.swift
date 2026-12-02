@@ -26,7 +26,7 @@ struct CPUTrackerApp: App {
                 .environmentObject(model)
                 .environmentObject(settings)
         } label: {
-            MenuBarLabel(groups: model.groups.count, cpu: model.totalCPU)
+            MenuBarLabel(processes: model.processCount, cpu: model.totalCPU, orphans: model.orphanCount)
         }
         .menuBarExtraStyle(.window)
 
@@ -39,17 +39,64 @@ struct CPUTrackerApp: App {
 }
 
 struct MenuBarLabel: View {
-    let groups: Int
+    let processes: Int
     let cpu: Double
+    let orphans: Int
 
     var body: some View {
-        if groups == 0 {
-            // Dimmed gauge: nothing running.
-            Image(nsImage: GaugeIcon.dimmed)
-        } else {
-            Image(systemName: GaugeIcon.symbol(for: cpu))
-            Text("\(groups) · \(Format.labelPercent(cpu))")
+        Image(nsImage: MenuBarImage.make(processes: processes, cpu: cpu, orphans: orphans))
+            .renderingMode(.original)
+    }
+}
+
+/// Draws the menu bar item as one image so the process count can turn orange when there are
+/// orphans. Colors resolve at draw time, so it follows light/dark menu bars.
+enum MenuBarImage {
+    static func make(processes: Int, cpu: Double, orphans: Int) -> NSImage {
+        let font = NSFont.menuBarFont(ofSize: 0)
+        let config = NSImage.SymbolConfiguration(pointSize: font.pointSize + 1, weight: .regular)
+        let symbolName = processes == 0 ? "gauge.with.dots.needle.0percent" : GaugeIcon.symbol(for: cpu)
+        let symbol = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?
+            .withSymbolConfiguration(config) ?? NSImage()
+
+        var text: NSAttributedString?
+        if processes > 0 {
+            let count = NSAttributedString(string: "\(processes)", attributes: [
+                .font: font, .foregroundColor: orphans > 0 ? NSColor.systemOrange : NSColor.labelColor,
+            ])
+            let rest = NSAttributedString(string: " · \(Format.labelPercent(cpu))", attributes: [
+                .font: font, .foregroundColor: NSColor.labelColor,
+            ])
+            let joined = NSMutableAttributedString(attributedString: count)
+            joined.append(rest)
+            text = joined
         }
+
+        let spacing: CGFloat = 4
+        let textSize = text?.size() ?? .zero
+        let height = max(symbol.size.height, textSize.height)
+        let width = ceil(symbol.size.width + (text == nil ? 0 : spacing + textSize.width))
+        let image = NSImage(size: NSSize(width: width, height: height), flipped: false) { rect in
+            let alpha: CGFloat = processes == 0 ? 0.45 : 1
+            let symbolRect = NSRect(x: 0, y: (rect.height - symbol.size.height) / 2,
+                                    width: symbol.size.width, height: symbol.size.height)
+            let tinted = NSImage(size: symbol.size, flipped: false) { r in
+                symbol.draw(in: r)
+                NSColor.labelColor.withAlphaComponent(alpha).set()
+                r.fill(using: .sourceAtop)
+                return true
+            }
+            tinted.draw(in: symbolRect)
+            if let text {
+                text.draw(at: NSPoint(x: symbol.size.width + spacing, y: (rect.height - textSize.height) / 2))
+            }
+            return true
+        }
+        image.isTemplate = false
+        image.accessibilityDescription = processes == 0
+            ? "No dev processes"
+            : "\(processes) dev processes, CPU \(Format.labelPercent(cpu))" + (orphans > 0 ? ", \(orphans) orphaned" : "")
+        return image
     }
 }
 
@@ -64,20 +111,6 @@ enum GaugeIcon {
         default: return "gauge.with.dots.needle.100percent"
         }
     }
-
-    /// Template image drawn at reduced alpha, so the menu bar renders it dimmed in light and dark mode.
-    static let dimmed: NSImage = {
-        let config = NSImage.SymbolConfiguration(pointSize: 14, weight: .regular)
-        guard let base = NSImage(systemSymbolName: "gauge.with.dots.needle.0percent",
-                                 accessibilityDescription: "No dev processes")?
-            .withSymbolConfiguration(config) else { return NSImage() }
-        let image = NSImage(size: base.size, flipped: false) { rect in
-            base.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 0.45)
-            return true
-        }
-        image.isTemplate = true
-        return image
-    }()
 }
 
 enum Format {

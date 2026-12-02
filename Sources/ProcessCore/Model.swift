@@ -35,7 +35,27 @@ public struct NodeProcess: Identifiable, Hashable {
     public var id: ProcessIdentity { identity }
 }
 
-public struct ProjectGroup: Identifiable, Hashable {
+/// Anything the panel shows as an expandable group of processes (a project or a session).
+public protocol ProcessGroupProtocol: Identifiable where ID == String {
+    var name: String { get }
+    /// Folder to open in Finder: the project folder, or the session's working folder.
+    var folder: String? { get }
+    var processes: [NodeProcess] { get }
+    var cpuHistory: [Double] { get }
+}
+
+public extension ProcessGroupProtocol {
+    var totalCPU: Double { processes.reduce(0) { $0 + $1.cpuPercent } }
+    var totalMemory: UInt64 { processes.reduce(0) { $0 + $1.memoryBytes } }
+    var ports: [UInt16] { Array(Set(processes.flatMap(\.ports))).sorted() }
+
+    /// Children first, then parents, so a parent can't respawn a child we just killed.
+    var killOrder: [ProcessIdentity] {
+        processes.sorted { $0.depth > $1.depth }.map(\.identity)
+    }
+}
+
+public struct ProjectGroup: ProcessGroupProtocol, Hashable {
     public let path: String
     public let processes: [NodeProcess]   // tree order: parent before its children
     /// Recent total CPU % samples of the project, oldest first.
@@ -43,14 +63,18 @@ public struct ProjectGroup: Identifiable, Hashable {
 
     public var id: String { path }
     public var name: String { Paths.displayName(forProject: path) }
-    public var totalCPU: Double { processes.reduce(0) { $0 + $1.cpuPercent } }
-    public var totalMemory: UInt64 { processes.reduce(0) { $0 + $1.memoryBytes } }
-    public var ports: [UInt16] { Array(Set(processes.flatMap(\.ports))).sorted() }
+    public var folder: String? { path }
+}
 
-    /// Children first, then parents, so a parent can't respawn a child we just killed.
-    public var killOrder: [ProcessIdentity] {
-        processes.sorted { $0.depth > $1.depth }.map(\.identity)
-    }
+/// Processes grouped by who started them (e.g. one Claude session), across projects.
+public struct SessionGroup: ProcessGroupProtocol, Hashable {
+    public let launcher: Launcher?
+    public let processes: [NodeProcess]
+    public let cpuHistory: [Double]
+
+    public var id: String { "session:" + (launcher.map { $0.app + "|" + ($0.folder ?? "") } ?? "unknown") }
+    public var name: String { launcher?.label ?? "Unknown launcher" }
+    public var folder: String? { launcher?.folder }
 }
 
 public enum Paths {
@@ -217,6 +241,29 @@ public enum Grouping {
             let ca = (a.totalCPU * 10).rounded(), cb = (b.totalCPU * 10).rounded()
             return ca != cb ? ca > cb : a.name.localizedStandardCompare(b.name) == .orderedAscending
         }
+    }
+
+    /// Groups processes by launcher (app + folder). Histories are summed, aligned on the newest sample.
+    public static func sessions(_ processes: [NodeProcess]) -> [SessionGroup] {
+        Dictionary(grouping: processes) { $0.launcher }
+            .map { launcher, procs in
+                SessionGroup(launcher: launcher, processes: treeOrder(procs),
+                             cpuHistory: sumHistories(procs.map(\.cpuHistory)))
+            }
+            .sorted { a, b in
+                let ca = (a.totalCPU * 10).rounded(), cb = (b.totalCPU * 10).rounded()
+                return ca != cb ? ca > cb : a.name.localizedStandardCompare(b.name) == .orderedAscending
+            }
+    }
+
+    static func sumHistories(_ histories: [[Double]]) -> [Double] {
+        let length = histories.map(\.count).max() ?? 0
+        var total = [Double](repeating: 0, count: length)
+        for h in histories {
+            let offset = length - h.count
+            for (i, v) in h.enumerated() { total[offset + i] += v }
+        }
+        return total
     }
 
     static func treeOrder(_ procs: [NodeProcess]) -> [NodeProcess] {

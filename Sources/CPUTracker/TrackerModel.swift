@@ -2,22 +2,51 @@ import AppKit
 import Combine
 import ProcessCore
 
+enum ViewMode: String, CaseIterable, Identifiable {
+    case projects, sessions, all
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .projects: return "Projects"
+        case .sessions: return "Sessions"
+        case .all: return "All"
+        }
+    }
+}
+
+enum SortKey: String {
+    case cpu, memory, age
+}
+
 /// Owns the scanner (on a background queue) and publishes results to the UI on the main thread.
 final class TrackerModel: ObservableObject {
-    @Published private(set) var groups: [ProjectGroup] = []
+    @Published private(set) var projects: [ProjectGroup] = []
+    @Published private(set) var sessions: [SessionGroup] = []
+    @Published private(set) var allProcesses: [NodeProcess] = []
+
+    @Published var viewMode: ViewMode {
+        didSet { UserDefaults.standard.set(viewMode.rawValue, forKey: "viewMode"); rebuild() }
+    }
+    /// Sort of the "All" list. Clicking the same column again does nothing; one direction per key.
+    @Published var sortKey: SortKey = .cpu {
+        didSet { frozen["all"] = nil; rebuild() }
+    }
+
     @Published var expanded: Set<String> = []
-    /// Project waiting for the second click on its Kill button.
-    @Published private(set) var confirmingProject: String?
+    /// Group waiting for the second click on its Kill button.
+    @Published private(set) var confirmingGroup: String?
     /// Processes still alive 3 s after SIGTERM; they get a Force kill button.
     @Published private(set) var stubborn: Set<ProcessIdentity> = []
 
-    var totalCPU: Double { groups.reduce(0) { $0 + $1.totalCPU } }
+    var processCount: Int { lastResult.reduce(0) { $0 + $1.processes.count } }
+    var orphanCount: Int { lastResult.reduce(0) { $0 + $1.processes.filter(\.isOrphan).count } }
+    var totalCPU: Double { lastResult.reduce(0) { $0 + $1.totalCPU } }
 
     /// While the panel is open, rows keep their order so buttons don't jump under the cursor.
     var panelOpen = false {
         didSet {
             guard panelOpen != oldValue else { return }
-            if panelOpen { frozenOrder = nil; scanNow() }
+            if panelOpen { frozen.removeAll(); scanNow() }
             reschedule()
         }
     }
@@ -26,11 +55,14 @@ final class TrackerModel: ObservableObject {
     private let queue = DispatchQueue(label: "cpu-tracker.scanner", qos: .utility)
     private let scanner: ProcessScanner
     private var timer: DispatchSourceTimer?
-    private var frozenOrder: [String]?
+    @Published private var lastResult: [ProjectGroup] = []
+    /// Order of row ids per view, kept while the panel is open.
+    private var frozen: [String: [String]] = [:]
     private var cancellables: Set<AnyCancellable> = []
 
     init(settings: AppSettings) {
         self.settings = settings
+        viewMode = UserDefaults.standard.string(forKey: "viewMode").flatMap(ViewMode.init) ?? .projects
         scanner = ProcessScanner(watchedFolders: settings.watchedFolders)
 
         settings.$watchedFolders.dropFirst().sink { [weak self] folders in
@@ -69,23 +101,52 @@ final class TrackerModel: ObservableObject {
     private func publish(_ result: [ProjectGroup]) {
         // With the panel closed only the menu bar label is visible: skip the update
         // (and the redraw) when the label would read the same.
-        if !panelOpen, stubborn.isEmpty, Self.labelKey(result) == Self.labelKey(groups) { return }
-        var ordered = result
-        if panelOpen {
-            if let order = frozenOrder {
-                let rank = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($1, $0) })
-                ordered.sort { (rank[$0.id] ?? Int.max, $0.name) < (rank[$1.id] ?? Int.max, $1.name) }
-            }
-            frozenOrder = ordered.map(\.id)
-        }
-        groups = ordered
+        if !panelOpen, stubborn.isEmpty, Self.labelKey(result) == Self.labelKey(lastResult) { return }
+        lastResult = result
         let alive = Set(result.flatMap { $0.processes.map(\.identity) })
         stubborn.formIntersection(alive)
-        expanded.formIntersection(Set(result.map(\.id)))
+        rebuild()
+    }
+
+    /// Builds the list for the current view from the last scan.
+    private func rebuild() {
+        switch viewMode {
+        case .projects:
+            projects = stable(lastResult, view: "projects", id: \.id)
+        case .sessions:
+            sessions = stable(Grouping.sessions(lastResult.flatMap(\.processes)), view: "sessions", id: \.id)
+        case .all:
+            allProcesses = stable(sorted(lastResult.flatMap(\.processes)), view: "all", id: Self.rowID)
+        }
+    }
+
+    private func sorted(_ processes: [NodeProcess]) -> [NodeProcess] {
+        switch sortKey {
+        case .cpu: return processes.sorted { ($0.cpuPercent, $1.pid) > ($1.cpuPercent, $0.pid) }
+        case .memory: return processes.sorted { ($0.memoryBytes, $1.pid) > ($1.memoryBytes, $0.pid) }
+        case .age: return processes.sorted { $0.identity.startTime < $1.identity.startTime }
+        }
+    }
+
+    static func rowID(_ p: NodeProcess) -> String { "\(p.pid)-\(p.identity.startTime)" }
+
+    /// While the panel is open, keep the order rows had when it opened; new rows go last.
+    private func stable<T>(_ items: [T], view: String, id: (T) -> String) -> [T] {
+        guard panelOpen else { return items }
+        var result = items
+        if let order = frozen[view] {
+            let rank = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+            let original = Dictionary(items.enumerated().map { (id($1), $0) }, uniquingKeysWith: { a, _ in a })
+            result.sort { (rank[id($0)] ?? Int.max, original[id($0)] ?? 0) < (rank[id($1)] ?? Int.max, original[id($1)] ?? 0) }
+        }
+        frozen[view] = result.map(id)
+        return result
     }
 
     static func labelKey(_ groups: [ProjectGroup]) -> String {
-        "\(groups.count)|\(Format.labelPercent(groups.reduce(0) { $0 + $1.totalCPU }))"
+        let processes = groups.flatMap(\.processes)
+        let cpu = processes.reduce(0) { $0 + $1.cpuPercent }
+        return "\(processes.count)|\(processes.filter(\.isOrphan).count)|\(Format.labelPercent(cpu))"
     }
 
     // MARK: Actions
@@ -94,16 +155,16 @@ final class TrackerModel: ObservableObject {
         terminate([process.identity])
     }
 
-    /// First click arms the button for 3 s; the second click kills the whole project.
-    func killProject(_ group: ProjectGroup) {
-        guard confirmingProject == group.id else {
-            confirmingProject = group.id
+    /// First click arms the button for 3 s; the second click kills the whole group.
+    func killGroup<G: ProcessGroupProtocol>(_ group: G) {
+        guard confirmingGroup == group.id else {
+            confirmingGroup = group.id
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
-                if self?.confirmingProject == group.id { self?.confirmingProject = nil }
+                if self?.confirmingGroup == group.id { self?.confirmingGroup = nil }
             }
             return
         }
-        confirmingProject = nil
+        confirmingGroup = nil
         terminate(group.killOrder)
     }
 
