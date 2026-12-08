@@ -26,7 +26,8 @@ struct NodebarApp: App {
                 .environmentObject(model)
                 .environmentObject(settings)
         } label: {
-            MenuBarLabel(processes: model.processCount, cpu: model.totalCPU, orphans: model.orphanCount)
+            MenuBarLabel(processes: model.processCount, cpu: model.totalCPU, orphans: model.orphanCount,
+                         busy: !model.busy.isEmpty)
         }
         .menuBarExtraStyle(.window)
 
@@ -42,9 +43,10 @@ struct MenuBarLabel: View {
     let processes: Int
     let cpu: Double
     let orphans: Int
+    let busy: Bool
 
     var body: some View {
-        Image(nsImage: MenuBarImage.make(processes: processes, cpu: cpu, orphans: orphans))
+        Image(nsImage: MenuBarImage.make(processes: processes, cpu: cpu, orphans: orphans, busy: busy))
             .renderingMode(.original)
     }
 }
@@ -52,7 +54,7 @@ struct MenuBarLabel: View {
 /// Draws the menu bar item as one image so the process count can turn orange when there are
 /// orphans. Colors resolve at draw time, so it follows light/dark menu bars.
 enum MenuBarImage {
-    static func make(processes: Int, cpu: Double, orphans: Int) -> NSImage {
+    static func make(processes: Int, cpu: Double, orphans: Int, busy: Bool = false) -> NSImage {
         let font = NSFont.menuBarFont(ofSize: 0)
         let config = NSImage.SymbolConfiguration(pointSize: font.pointSize + 1, weight: .regular)
         let symbolName = processes == 0 ? "gauge.with.dots.needle.0percent" : GaugeIcon.symbol(for: cpu)
@@ -64,11 +66,15 @@ enum MenuBarImage {
             let count = NSAttributedString(string: "\(processes)", attributes: [
                 .font: font, .foregroundColor: orphans > 0 ? NSColor.systemOrange : NSColor.labelColor,
             ])
-            let rest = NSAttributedString(string: " · \(Format.labelPercent(cpu))", attributes: [
+            let dot = NSAttributedString(string: " · ", attributes: [
                 .font: font, .foregroundColor: NSColor.labelColor,
             ])
+            let percent = NSAttributedString(string: Format.labelPercent(cpu), attributes: [
+                .font: font, .foregroundColor: busy ? NSColor.systemRed : NSColor.labelColor,
+            ])
             let joined = NSMutableAttributedString(attributedString: count)
-            joined.append(rest)
+            joined.append(dot)
+            joined.append(percent)
             text = joined
         }
 
@@ -95,7 +101,7 @@ enum MenuBarImage {
         image.isTemplate = false
         image.accessibilityDescription = processes == 0
             ? "No dev processes"
-            : "\(processes) dev processes, CPU \(Format.labelPercent(cpu))" + (orphans > 0 ? ", \(orphans) orphaned" : "")
+            : "\(processes) dev processes, CPU \(Format.labelPercent(cpu))" + (orphans > 0 ? ", \(orphans) orphaned" : "") + (busy ? ", a process is busy" : "")
         return image
     }
 }

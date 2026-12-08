@@ -14,6 +14,7 @@ Activity Monitor shows dozens of identical `node` rows. Nodebar shows only the o
 - **Three views:** **Projects** (by folder), **Sessions** (by whoever started them, e.g. one Claude Code session), and **All** (a flat list sortable by CPU, memory or age).
 - **For each process:** command, CPU history sparkline, CPU, memory, PID, listening port (click to open `localhost`), and origin, e.g. `← Claude · my-app · 3h`.
 - **Orphan badge:** marks processes whose launcher has exited.
+- **CPU alerts:** a notification (with a Kill button) when one process stays above a CPU limit for a while, e.g. 80% for 30 s. Set the limit or turn it off in Settings.
 - **Kill:** stops one process right away, or a whole project/session after a second click. **Force kill** appears if a process ignores SIGTERM.
 - **Light on CPU:** no `ps` or `lsof`, only direct system calls. About 0.2% CPU when idle.
 

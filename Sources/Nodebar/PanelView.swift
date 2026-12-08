@@ -279,7 +279,9 @@ private struct ProcessRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .help(tooltip)
             Sparkline(values: process.cpuHistory).frame(width: Col.history, alignment: .leading)
-            Text(Format.percent(process.cpuPercent)).frame(width: Col.cpu, alignment: .trailing)
+            Text(Format.percent(process.cpuPercent))
+                .foregroundColor(model.busy.contains(process.identity) ? .red : nil)
+                .frame(width: Col.cpu, alignment: .trailing)
             Text(Format.memory(process.memoryBytes)).frame(width: Col.mem, alignment: .trailing)
             Group {
                 if context == .all {

@@ -38,6 +38,27 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
 
+            Section("CPU alerts") {
+                Toggle("Notify when a process stays busy", isOn: $settings.alertsEnabled)
+                Picker("CPU at or above", selection: $settings.alertThreshold) {
+                    Text("50%").tag(50.0)
+                    Text("80%").tag(80.0)
+                    Text("100% (one full core)").tag(100.0)
+                    Text("200%").tag(200.0)
+                }
+                .disabled(!settings.alertsEnabled)
+                Picker("For at least", selection: $settings.alertDuration) {
+                    Text("30 s").tag(30.0)
+                    Text("1 min").tag(60.0)
+                    Text("2 min").tag(120.0)
+                    Text("5 min").tag(300.0)
+                }
+                .disabled(!settings.alertsEnabled)
+                Text("You get one notification per busy spell, with a Kill button. The CPU in the menu bar turns red while a process is over the limit.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
             Section("Startup") {
                 Toggle("Launch at login", isOn: Binding(
                     get: { settings.launchAtLogin },

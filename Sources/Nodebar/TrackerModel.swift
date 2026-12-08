@@ -37,6 +37,8 @@ final class TrackerModel: ObservableObject {
     @Published private(set) var confirmingGroup: String?
     /// Processes still alive 3 s after SIGTERM; they get a Force kill button.
     @Published private(set) var stubborn: Set<ProcessIdentity> = []
+    /// Processes that have stayed over the CPU alert limit for the alert duration.
+    @Published private(set) var busy: Set<ProcessIdentity> = []
 
     var processCount: Int { lastResult.reduce(0) { $0 + $1.processes.count } }
     var orphanCount: Int { lastResult.reduce(0) { $0 + $1.processes.filter(\.isOrphan).count } }
@@ -59,11 +61,16 @@ final class TrackerModel: ObservableObject {
     /// Order of row ids per view, kept while the panel is open.
     private var frozen: [String: [String]] = [:]
     private var cancellables: Set<AnyCancellable> = []
+    private var alerts: CPUAlertTracker
+    private let notifier = AlertNotifier()
 
     init(settings: AppSettings) {
         self.settings = settings
         viewMode = UserDefaults.standard.string(forKey: "viewMode").flatMap(ViewMode.init) ?? .projects
         scanner = ProcessScanner(watchedFolders: settings.watchedFolders)
+        alerts = CPUAlertTracker(threshold: settings.alertThreshold, duration: settings.alertDuration)
+        notifier.setUp()
+        notifier.onKill = { [weak self] identity in self?.terminate([identity]) }
 
         settings.$watchedFolders.dropFirst().sink { [weak self] folders in
             guard let self else { return }
@@ -72,6 +79,16 @@ final class TrackerModel: ObservableObject {
         }.store(in: &cancellables)
         settings.$openInterval.dropFirst().sink { [weak self] _ in
             DispatchQueue.main.async { self?.reschedule() }
+        }.store(in: &cancellables)
+
+        settings.$alertThreshold.dropFirst().sink { [weak self] value in
+            self?.alerts.threshold = value; self?.alerts.reset()
+        }.store(in: &cancellables)
+        settings.$alertDuration.dropFirst().sink { [weak self] value in
+            self?.alerts.duration = value; self?.alerts.reset()
+        }.store(in: &cancellables)
+        settings.$alertsEnabled.dropFirst().sink { [weak self] _ in
+            self?.alerts.reset(); self?.busy = []
         }.store(in: &cancellables)
 
         reschedule()
@@ -99,6 +116,7 @@ final class TrackerModel: ObservableObject {
     }
 
     private func publish(_ result: [ProjectGroup]) {
+        checkAlerts(result.flatMap(\.processes))
         // With the panel closed only the menu bar label is visible: skip the update
         // (and the redraw) when the label would read the same.
         if !panelOpen, stubborn.isEmpty, Self.labelKey(result) == Self.labelKey(lastResult) { return }
@@ -106,6 +124,14 @@ final class TrackerModel: ObservableObject {
         let alive = Set(result.flatMap { $0.processes.map(\.identity) })
         stubborn.formIntersection(alive)
         rebuild()
+    }
+
+    private func checkAlerts(_ processes: [NodeProcess]) {
+        guard settings.alertsEnabled else { return }
+        for process in alerts.update(processes) {
+            notifier.notify(process, threshold: alerts.threshold, duration: alerts.duration)
+        }
+        if busy != alerts.sustained { busy = alerts.sustained }
     }
 
     /// Builds the list for the current view from the last scan.

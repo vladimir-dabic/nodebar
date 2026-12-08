@@ -124,3 +124,33 @@ final class LauncherTests: XCTestCase {
         XCTAssertEqual(Paths.displayName(forProject: "/u/dev/AI/klotboard"), "klotboard")
     }
 }
+
+final class CPUAlertTrackerTests: XCTestCase {
+    private func proc(_ pid: pid_t, cpu: Double) -> NodeProcess {
+        NodeProcess(identity: ProcessIdentity(pid: pid, startTime: 1), ppid: 1, arguments: [], command: "",
+                    cwd: "/u/dev/app", projectPath: "/u/dev/app", cpuPercent: cpu, memoryBytes: 0, ports: [])
+    }
+
+    func testAlertsOnceAfterSustainedLoad() {
+        var t = CPUAlertTracker(threshold: 80, duration: 30)
+        let t0 = Date(timeIntervalSince1970: 0)
+        XCTAssertTrue(t.update([proc(1, cpu: 95)], now: t0).isEmpty)
+        XCTAssertTrue(t.update([proc(1, cpu: 95)], now: t0 + 20).isEmpty)
+        XCTAssertEqual(t.update([proc(1, cpu: 95)], now: t0 + 30).map(\.pid), [1])
+        XCTAssertEqual(t.sustained, [ProcessIdentity(pid: 1, startTime: 1)])
+        XCTAssertTrue(t.update([proc(1, cpu: 95)], now: t0 + 60).isEmpty)
+    }
+
+    func testDipBelowLimitRestartsAndRearms() {
+        var t = CPUAlertTracker(threshold: 80, duration: 30)
+        let t0 = Date(timeIntervalSince1970: 0)
+        _ = t.update([proc(1, cpu: 95)], now: t0)
+        _ = t.update([proc(1, cpu: 10)], now: t0 + 20)
+        XCTAssertTrue(t.update([proc(1, cpu: 95)], now: t0 + 40).isEmpty)
+        XCTAssertEqual(t.update([proc(1, cpu: 95)], now: t0 + 70).map(\.pid), [1])
+        _ = t.update([proc(1, cpu: 5)], now: t0 + 80)
+        XCTAssertTrue(t.sustained.isEmpty)
+        _ = t.update([proc(1, cpu: 95)], now: t0 + 90)
+        XCTAssertEqual(t.update([proc(1, cpu: 95)], now: t0 + 120).map(\.pid), [1])
+    }
+}
