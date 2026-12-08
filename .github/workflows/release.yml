@@ -1,6 +1,6 @@
 name: Release
 
-# Push a tag like v0.2.0 to build a universal app and attach it to a GitHub release.
+# Push a tag like v0.2.0 to build a universal app and attach a DMG and a zip to a GitHub release.
 on:
   push:
     tags: ["v*"]
@@ -20,10 +20,15 @@ jobs:
       - name: Build universal app
         run: UNIVERSAL=1 VERSION="${GITHUB_REF_NAME#v}" ./scripts/build-app.sh
 
-      - name: Zip
-        run: ditto -c -k --keepParent "build/Nodebar.app" "Nodebar-${GITHUB_REF_NAME}.zip"
+      - name: Package
+        run: |
+          ./scripts/make-dmg.sh "Nodebar-${GITHUB_REF_NAME}.dmg"
+          ditto -c -k --keepParent "build/Nodebar.app" "Nodebar-${GITHUB_REF_NAME}.zip"
 
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" "Nodebar-${GITHUB_REF_NAME}.zip" --title "$GITHUB_REF_NAME" --generate-notes
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            "Nodebar-${GITHUB_REF_NAME}.dmg" "Nodebar-${GITHUB_REF_NAME}.zip" \
+            --title "Nodebar $GITHUB_REF_NAME" --generate-notes

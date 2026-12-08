@@ -19,7 +19,7 @@ Activity Monitor shows dozens of identical `node` rows. Nodebar shows only the o
 
 ## Install
 
-1. Download `Nodebar-vX.Y.Z.zip` from [Releases](../../releases), unzip it, and move **Nodebar** to Applications.
+1. Download `Nodebar-vX.Y.Z.dmg` from [Releases](../../releases), open it, and drag **Nodebar** onto **Applications**. (A `.zip` of the app is there too.)
 2. The app isn't signed with an Apple Developer ID, so the first launch is blocked. Open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway**. You only need to do this once.
 3. Optional: in the app's **Settings…**, turn on **Launch at login**.
 
@@ -45,9 +45,10 @@ Other commands:
 swift test                          # unit tests
 swift run nodebar-scan [folder…]    # print what the app would show
 ./scripts/build-app.sh              # build only, to build/Nodebar.app
+./scripts/make-dmg.sh               # pack build/Nodebar.app into build/Nodebar.dmg
 ```
 
-To publish a release, push a tag such as `v0.2.0`. GitHub Actions then builds a universal app and attaches the zip to the release.
+To publish a release, push a tag such as `v0.2.0`. GitHub Actions then builds a universal app and attaches a DMG and a zip to the release.
 
 ## License
 
